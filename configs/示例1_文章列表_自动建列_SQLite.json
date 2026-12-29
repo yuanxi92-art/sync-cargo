@@ -1,0 +1,135 @@
+{
+  "version": 3,
+  "name": "示例：GET 列表（自动建列）",
+  "source": {
+    "base_url": "https://jsonplaceholder.typicode.com",
+    "method": "GET",
+    "path": "/posts",
+    "body_type": "none",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "params": [],
+    "body": {},
+    "body_raw": "",
+    "records_path": "",
+    "response": {
+      "code_path": "",
+      "success_values": [],
+      "message_path": "",
+      "total_path": ""
+    },
+    "pagination": {
+      "style": "none",
+      "inject": "query",
+      "page_param": "page",
+      "size_param": "size",
+      "start": 1,
+      "offset_param": "offset",
+      "limit_param": "limit",
+      "offset_start": 0,
+      "cursor_param": "cursor",
+      "cursor_path": "",
+      "cursor_field": "",
+      "cursor_agg": "max",
+      "initial_cursor": "",
+      "inject_first": false,
+      "next_link_path": "",
+      "page_size": 200,
+      "max_pages": 50,
+      "stop_when_short": true,
+      "strict_total": false
+    },
+    "incremental": {
+      "mode": "none",
+      "param": "",
+      "last_value": "",
+      "date_format": "%Y-%m-%d",
+      "overlap_days": 0,
+      "early_stop_field": "",
+      "state_file": "state.json"
+    },
+    "auth": {
+      "type": "none",
+      "api_key": "",
+      "api_secret": "",
+      "username": "",
+      "password": "",
+      "token": "",
+      "token_header": "Authorization",
+      "token_prefix": "Bearer ",
+      "token_in": "header",
+      "key_name": "X-API-Key",
+      "key_in": "header",
+      "sign_algo": "md5",
+      "sign_template": "{api_key}{api_secret}{timestamp}",
+      "sign_name": "sign",
+      "sign_in": "body",
+      "sign_upper": false,
+      "sign_encode": "hex",
+      "timestamp_name": "",
+      "timestamp_in": "body",
+      "timestamp_unit": "s",
+      "extra_fields": {},
+      "extra_in": "body",
+      "login_path": "",
+      "login_method": "POST",
+      "login_body_type": "json",
+      "login_payload": {},
+      "login_headers": {},
+      "token_path": "",
+      "token_expire_seconds": 0,
+      "token_expire_path": "",
+      "token_url": "",
+      "client_id": "",
+      "client_secret": "",
+      "scope": "",
+      "grant_type": "client_credentials",
+      "oauth_extras": {}
+    }
+  },
+  "transform": {
+    "flatten": true,
+    "flatten_sep": ".",
+    "keep_raw": false,
+    "raw_column": "_raw",
+    "expand": {
+      "enabled": false,
+      "path": "",
+      "parent_prefix": "parent.",
+      "keep_empty": false
+    }
+  },
+  "target": {
+    "table": "posts",
+    "schema": "",
+    "write_mode": "upsert",
+    "key_columns": [
+      "id"
+    ],
+    "auto_create": true,
+    "auto_columns": true,
+    "batch_size": 500,
+    "columns": []
+  },
+  "db": {
+    "type": "SQLite",
+    "sqlite_path": "demo_posts.db"
+  },
+  "runtime": {
+    "timeout": 30,
+    "retries": 3,
+    "retry_backoff": 1.5,
+    "interval_ms": 0,
+    "commit_every": 500,
+    "verify_ssl": true
+  },
+  "schedule": {
+    "enabled": false,
+    "mode": "interval",
+    "interval_min": 30,
+    "daily_time": "08:30",
+    "last_run": "",
+    "use_incremental": false
+  }
+}

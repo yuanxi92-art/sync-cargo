@@ -19,3 +19,27 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------
+Third-party components
+
+This project depends on open-source libraries that keep their own licenses:
+
+  PySide6 (Qt for Python)      LGPL-3.0     https://code.qt.io/cgit/pyside/pyside-setup.git
+  requests                     Apache-2.0   https://github.com/psf/requests
+  urllib3                      MIT          https://github.com/urllib3/urllib3
+  pymssql (incl. FreeTDS)      LGPL-2.1     https://github.com/pymssql/pymssql
+  PyMySQL                      MIT          https://github.com/PyMySQL/PyMySQL
+  python-oracledb              Apache-2.0 / UPL  https://github.com/oracle/python-oracledb
+  psycopg2-binary              LGPL-3.0     https://github.com/psycopg/psycopg2
+  cryptography                 Apache-2.0 / BSD-3-Clause  https://github.com/pyca/cryptography
+  certifi                      MPL-2.0      https://github.com/certifi/python-certifi
+  charset_normalizer           MIT          https://github.com/Ousret/charset_normalizer
+  PyInstaller                  GPL-2.0 + bootloader exception  https://github.com/pyinstaller/pyinstaller
+  SQLite                       Public Domain  https://sqlite.org
+
+Design inspiration (no code copied): Airbyte connector protocol and the
+Singer spec, both of which model a source/target sync as configuration.
+
+Demo data: JSONPlaceholder (https://jsonplaceholder.typicode.com/) and
+httpbin.org are used by the bundled example configs.

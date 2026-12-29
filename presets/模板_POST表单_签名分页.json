@@ -1,0 +1,144 @@
+{
+  "version": 3,
+  "name": "模板：POST 表单 + 签名 + 分页（把地址与密钥换成你的）",
+  "source": {
+    "base_url": "https://api.example.com",
+    "method": "POST",
+    "path": "/api/v1/list",
+    "body_type": "form",
+    "headers": {
+      "Accept": "application/json"
+    },
+    "params": [],
+    "body": {},
+    "body_raw": "",
+    "records_path": "data.list",
+    "response": {
+      "code_path": "code",
+      "success_values": [
+        0,
+        "0",
+        200,
+        "200"
+      ],
+      "message_path": "msg",
+      "total_path": "data.total"
+    },
+    "pagination": {
+      "style": "page",
+      "inject": "body",
+      "page_param": "page",
+      "size_param": "size",
+      "start": 1,
+      "offset_param": "offset",
+      "limit_param": "limit",
+      "offset_start": 0,
+      "cursor_param": "cursor",
+      "cursor_path": "",
+      "cursor_field": "",
+      "cursor_agg": "max",
+      "initial_cursor": "",
+      "inject_first": false,
+      "next_link_path": "",
+      "page_size": 100,
+      "max_pages": 50,
+      "stop_when_short": true,
+      "strict_total": false
+    },
+    "incremental": {
+      "mode": "none",
+      "param": "",
+      "last_value": "",
+      "date_format": "%Y-%m-%d",
+      "overlap_days": 0,
+      "early_stop_field": "",
+      "state_file": "state.json"
+    },
+    "auth": {
+      "type": "sign",
+      "api_key": "your-api-key",
+      "api_secret": "your-api-secret",
+      "username": "",
+      "password": "",
+      "token": "",
+      "token_header": "Authorization",
+      "token_prefix": "Bearer ",
+      "token_in": "header",
+      "key_name": "X-API-Key",
+      "key_in": "header",
+      "sign_algo": "md5",
+      "sign_template": "{api_key}{api_secret}{timestamp}",
+      "sign_name": "sign",
+      "sign_in": "body",
+      "sign_upper": false,
+      "sign_encode": "hex",
+      "timestamp_name": "timestamp",
+      "timestamp_in": "body",
+      "timestamp_unit": "ms",
+      "extra_fields": {
+        "apiKey": "{api_key}"
+      },
+      "extra_in": "body",
+      "login_path": "",
+      "login_method": "POST",
+      "login_body_type": "json",
+      "login_payload": {},
+      "login_headers": {},
+      "token_path": "",
+      "token_expire_seconds": 0,
+      "token_expire_path": "",
+      "token_url": "",
+      "client_id": "",
+      "client_secret": "",
+      "scope": "",
+      "grant_type": "client_credentials",
+      "oauth_extras": {}
+    }
+  },
+  "transform": {
+    "flatten": true,
+    "flatten_sep": ".",
+    "keep_raw": false,
+    "raw_column": "_raw",
+    "expand": {
+      "enabled": false,
+      "path": "",
+      "parent_prefix": "parent.",
+      "keep_empty": false
+    }
+  },
+  "target": {
+    "table": "api_list",
+    "schema": "",
+    "write_mode": "upsert",
+    "key_columns": [],
+    "auto_create": true,
+    "auto_columns": true,
+    "batch_size": 500,
+    "columns": []
+  },
+  "db": {
+    "type": "SQL Server",
+    "host": "127.0.0.1",
+    "port": "1433",
+    "database": "your_database",
+    "user": "your_user",
+    "password": ""
+  },
+  "runtime": {
+    "timeout": 30,
+    "retries": 3,
+    "retry_backoff": 1.5,
+    "interval_ms": 0,
+    "commit_every": 500,
+    "verify_ssl": true
+  },
+  "schedule": {
+    "enabled": false,
+    "mode": "interval",
+    "interval_min": 30,
+    "daily_time": "08:30",
+    "last_run": "",
+    "use_incremental": false
+  }
+}
