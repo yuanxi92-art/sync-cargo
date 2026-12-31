@@ -392,23 +392,42 @@ class SyncEngine:
                                 (self.cfg.get("runtime") or {}).get("commit_every") or 500))
         sample_limit = min(batch_size, 200)
         prefetch, buf, prepared = [], [], False
-        for kid, parent in self._iter_pairs():
-            if not prepared:
-                prefetch.append((kid, parent))
-                if len(prefetch) >= sample_limit:
-                    self.mapper.prepare([p for p, _ in prefetch])
+        try:
+            for kid, parent in self._iter_pairs():
+                if not prepared:
+                    prefetch.append((kid, parent))
+                    if len(prefetch) >= sample_limit:
+                        self.mapper.prepare([p for p, _ in prefetch])
+                        self._ensure_table()
+                        prepared = True
+                        self._write_rows([self.mapper.build_row(k, p, index=i + 1)
+                                          for i, (k, p) in enumerate(prefetch)])
+                        prefetch = []
+                        self._emit("writing")
+                    continue
+                buf.append((kid, parent))
+                if len(buf) >= batch_size:
+                    self._write_buffer(buf)
+                    buf = []
+                    self._emit("writing")
+        except BaseException:
+            # 取数中途报错（strict_total 校验失败、网络错误、人工停止等）：先把已取到的行落库再抛出，
+            # 避免已取的数据留在缓冲区里跟着异常丢掉
+            try:
+                if prepared and buf:
+                    self._write_buffer(buf)
+                    buf = []
+                    self._emit("writing")
+                elif not prepared and prefetch:
+                    self.log(f"取数提前结束，先写入已取到的 {len(prefetch)} 行")
+                    self.mapper.prepare([k for k, _ in prefetch])
                     self._ensure_table()
-                    prepared = True
                     self._write_rows([self.mapper.build_row(k, p, index=i + 1)
                                       for i, (k, p) in enumerate(prefetch)])
                     prefetch = []
-                    self._emit("writing")
-                continue
-            buf.append((kid, parent))
-            if len(buf) >= batch_size:
-                self._write_buffer(buf)
-                buf = []
-                self._emit("writing")
+            except Exception as e:
+                self.log(f"异常收尾时写入失败：{e}")
+            raise
         if not prepared:
             if not prefetch:
                 self.log("接口没有返回任何记录，未做任何写入")
@@ -442,7 +461,54 @@ class SyncEngine:
         base = self.stats["rows"]
         rows = [self.mapper.build_row(k, p, index=base + i + 1)
                 for i, (k, p) in enumerate(pairs)]
+        self._widen_for_rows(rows)
         self._write_rows(rows)
+
+    def _widen_for_rows(self, rows):
+        """自动列：本批出现比建表列长度更长的值时先把列加宽，别等数据库报 1406/2628/12899 丢行。
+
+        采样只能看到前面几百条，长文本/非空数组常在后面才出现；这里按本批实际值兜底。
+        仅在 upsert 流式写入时做（append/refresh 要保证整轮回滚，不能中途 DDL）。
+        """
+        if not self.mapper.auto or not rows:
+            return
+        mode = ((self.cfg.get("target") or {}).get("write_mode") or "upsert").lower()
+        if mode != "upsert":
+            return
+        changed = False
+        for c in self._columns:
+            if (c.get("type") or "") != "str":
+                continue
+            name = c["name"]
+            meta = self._db_cols.get(name.lower()) or {}
+            dtype = (meta.get("type") or "").lower()
+            if "char" not in dtype or "text" in dtype or "clob" in dtype:
+                continue
+            try:
+                cur = int(meta.get("length") or 0)
+            except (TypeError, ValueError):
+                cur = 0
+            if cur <= 0:
+                continue
+            need = 0
+            for r in rows:
+                v = r.get(name)
+                if isinstance(v, str) and len(v) > need:
+                    need = len(v)
+            if need <= cur:
+                continue
+            self.log(f"自动列 {name} 出现 {need} 字符的长值（建表长度 {cur}），先加宽列再写入")
+            try:
+                if self.adapter.widen_string_column(self._table, name, cur, need):
+                    changed = True
+            except DbError as e:
+                self.log(f"加宽列 {name} 失败：{e}")
+        if changed:
+            try:
+                self._db_cols = {str(x["name"]).lower(): x
+                                 for x in self.adapter.list_columns(self._table)}
+            except DbError:
+                pass
 
     # ------------------------------------------------------------ 缓冲写入（先取全量再定列）
     def _run_buffered(self):
@@ -463,10 +529,12 @@ class SyncEngine:
                 raise SyncStopped()
             buf.append(self.mapper.build_row(kid, parent, index=self.stats["rows"] + len(buf) + 1))
             if len(buf) >= batch_size:
+                self._widen_for_rows(buf)
                 self._write_rows(buf)
                 buf = []
                 self._emit("writing")
         if buf:
+            self._widen_for_rows(buf)
             self._write_rows(buf)
         self._emit("writing")
 

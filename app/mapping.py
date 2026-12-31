@@ -91,15 +91,11 @@ def infer_kind(values):
             all_int = False
             all_date = all_dt = False
             continue
-        # 字符串
-        st = s.strip()
-        # 前导零编号（如 "00123"）和超过 18 位的数字串按文本存，避免丢前导零或溢出 BIGINT
-        num_ok = bool(re.match(r"^-?\d+(\.\d+)?$", st or "x"))
-        if num_ok:
-            if re.match(r"^-?0\d", st) or len(st.lstrip("-").replace(".", "")) > 18:
-                num_ok = False
-        all_num = all_num and num_ok
-        all_int = all_int and num_ok and "." not in st
+        # 字符串一律按文本推断：只有 JSON 里真正的数字才建数值列。
+        # 以前把 "95140050" 这类数字串推断成 int，后面一旦出现 "BT20261231S001" 这类编号
+        # 就转换失败写空值（静默丢数据）；编号型字段（前导零/字母）不能按数字处理。
+        all_int = False
+        all_num = False
         all_date = all_date and looks_date(s)
         all_dt = all_dt and (looks_datetime(s) or looks_date(s))
     if has_complex:
@@ -135,17 +131,21 @@ def coerce_value(v, kind):
         if s == "":
             return None
         if kind == "int":
-            m = re.match(r"^-?\d+", s.replace(",", ""))
-            return int(m.group(0)) if m else None
+            # 必须整串都是整数，不能把 "12abc" 截成 12（静默写错数据）
+            t = s.replace(",", "").replace(" ", "")
+            return int(t) if re.match(r"^[+-]?\d+$", t) else None
         if kind == "float":
+            t = s.replace(",", "").replace(" ", "")
             try:
-                return float(s.replace(",", ""))
+                return float(t)
             except ValueError:
-                m = re.match(r"^-?\d+(\.\d+)?", s.replace(",", ""))
-                return float(m.group(0)) if m else None
+                return None
         if kind in ("date", "datetime"):
             return s[:19].replace("T", " ")
         return s
+    if kind == "int" and isinstance(v, float):
+        # 浮点写进整数列：整数值（1.0）收下，带小数的宁可留空告警也不能悄悄四舍五入
+        return int(v) if v.is_integer() else None
     if kind in ("date", "datetime") and isinstance(v, (datetime.date, datetime.datetime)):
         return v.strftime("%Y-%m-%d %H:%M:%S") if isinstance(v, datetime.datetime) \
             else v.strftime("%Y-%m-%d")
@@ -220,6 +220,7 @@ class Mapper:
         self.auto_cols = []           # 自动建列：[{name,key,type,length}]
         self._auto_tmp = {}           # 列名 -> 原始拍平 key
         self._samples = {}
+        self._maxlen = {}             # 原始拍平 key -> 已见数据的最长文本长度（样本只取前 50 个，长度另算）
 
     # ---------------------------------------------------------------- 列定义
     def _normalize_columns(self, cols):
@@ -321,9 +322,26 @@ class Mapper:
                     self._samples[orig] = [v]
                     added.append(name)
         if self.auto and self._auto_tmp:
+            # 长度按「已见全部值」统计：样本只留前 50 个，但长文本往往在后面才出现
+            for rec, _parent in self.iter_pairs(records):
+                if isinstance(rec, dict):
+                    flat = flatten(rec, sep) if self.tcfg.get("flatten", True) else dict(rec)
+                    for k, v in flat.items():
+                        if v is None:
+                            continue
+                        t = v if isinstance(v, str) else as_text(v)
+                        ln = len(t or "")
+                        if ln > (self._maxlen.get(str(k)) or 0):
+                            self._maxlen[str(k)] = ln
             out = []
             for name, orig in self._auto_tmp.items():
                 kind, length = infer_kind(self._samples.get(orig) or [])
+                mx = self._maxlen.get(orig) or 0
+                if kind == "str" and mx > 2000:
+                    kind, length = "text", 0
+                elif kind == "str" and mx > 0 and length:
+                    # 与 infer_kind 同样留一倍余量，封顶 4000（再长下一级就是 text/CLOB）
+                    length = max(length, min(max(mx * 2, 400), 4000))
                 out.append({"name": name, "key": orig, "type": kind, "length": length})
             self.auto_cols = out
             if added:

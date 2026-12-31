@@ -223,6 +223,10 @@ class BaseAdapter:
         return (f"ALTER TABLE {self.quote_table(table)} "
                 f"ADD {self.quote(name)} {self.map_type(kind, length)} NULL")
 
+    def widen_string_column(self, table: str, column: str, cur_len: int, need_len: int) -> bool:
+        """自动建的字符串列遇到比建表样本更长的值时把列加宽（需要 DDL 的方言各自覆盖）。"""
+        return False
+
     def create_unique_index(self, table: str, column: str, index_name: str):
         try:
             sql = f"CREATE UNIQUE INDEX {self.quote(index_name)} ON {self.quote_table(table)} ({self.quote(column)})"
@@ -690,6 +694,17 @@ class MssqlAdapter(BaseAdapter):
                 "int": "BIGINT", "float": "FLOAT", "date": "DATE",
                 "datetime": "DATETIME"}.get(kind, "NVARCHAR(400)")
 
+    def widen_string_column(self, table, column, cur_len, need_len):
+        if int(need_len) > 2000:
+            typ = "NVARCHAR(MAX)"
+        else:
+            n = min(4000, max(int(cur_len or 0) * 2, int(need_len) * 2, 800))
+            typ = f"NVARCHAR({n})"
+        self.execute(f"ALTER TABLE {self.quote_table(table)} ALTER COLUMN "
+                     f"{self.quote(column)} {typ}")
+        self.commit()
+        return True
+
     def update_many(self, table: str, set_cols, where_col, rows, chunk: int = 0,
                     where_col2: str = None, null2: bool = False, null_extra: str = None):
         """UPDATE ... FROM (VALUES ...)：一条语句更新多行，可带第二匹配条件。"""
@@ -874,7 +889,7 @@ class MysqlAdapter(BaseAdapter):
         return "%s"
 
     def insert_many(self, table: str, cols, rows, chunk: int = 0):
-        """单条语句多行插入，减少网络往返；含二进制列时自动包 CONVERT(VARBINARY(MAX), %s)。"""
+        """单条语句多行插入，减少网络往返。bytes 参数由 PyMySQL 直接转成 _binary 字面量。"""
         if not rows:
             return 0
         if not chunk:
@@ -885,15 +900,7 @@ class MysqlAdapter(BaseAdapter):
         done = 0
         for i in range(0, len(rows), chunk):
             part = rows[i:i + chunk]
-            has_bin = any(isinstance(v, (bytes, bytearray, memoryview)) for r in part for v in r)
-            if has_bin:
-                row_tpls = [
-                    "(" + ", ".join("CONVERT(VARBINARY(MAX), %s)" if isinstance(v, (bytes, bytearray, memoryview)) else "%s" for v in r) + ")"
-                    for r in part
-                ]
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(row_tpls)
-            else:
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(one for _ in part)
+            sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(one for _ in part)
             flat = [v for row in part for v in row]
             rc = self.execute(sql, flat)
             done += rc if isinstance(rc, int) and rc >= 0 else len(part)
@@ -907,6 +914,17 @@ class MysqlAdapter(BaseAdapter):
         return {"text": "LONGTEXT", "blob": "LONGBLOB",
                 "int": "BIGINT", "float": "DOUBLE", "date": "DATE",
                 "datetime": "DATETIME"}.get(kind, "VARCHAR(400)")
+
+    def widen_string_column(self, table, column, cur_len, need_len):
+        n = max(int(cur_len or 0) * 2, int(need_len) * 2, 800)
+        if int(need_len) > 1000 or n > 1000:
+            typ = "LONGTEXT"
+        else:
+            typ = f"VARCHAR({n})"
+        self.execute(f"ALTER TABLE {self.quote_table(table)} MODIFY COLUMN "
+                     f"{self.quote(column)} {typ}")
+        self.commit()
+        return True
 
     def update_many(self, table: str, set_cols, where_col, rows, chunk: int = 0,
                     where_col2: str = None, null2: bool = False, null_extra: str = None):
@@ -1131,32 +1149,6 @@ class OracleAdapter(BaseAdapter):
     def placeholder(self, seq):
         return f":{seq}"
 
-    def insert_many(self, table: str, cols, rows, chunk: int = 0):
-        """单条语句多行插入，减少网络往返；含二进制列时自动包 CONVERT(VARBINARY(MAX), %s)。"""
-        if not rows:
-            return 0
-        if not chunk:
-            chunk = max(1, min(len(rows), 1000, 2000 // max(1, len(cols))))
-        qt = self.quote_table(table)
-        qcols = ", ".join(self.quote(c) for c in cols)
-        one = "(" + ", ".join("%s" for _ in cols) + ")"
-        done = 0
-        for i in range(0, len(rows), chunk):
-            part = rows[i:i + chunk]
-            has_bin = any(isinstance(v, (bytes, bytearray, memoryview)) for r in part for v in r)
-            if has_bin:
-                row_tpls = [
-                    "(" + ", ".join("CONVERT(VARBINARY(MAX), %s)" if isinstance(v, (bytes, bytearray, memoryview)) else "%s" for v in r) + ")"
-                    for r in part
-                ]
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(row_tpls)
-            else:
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(one for _ in part)
-            flat = [v for row in part for v in row]
-            rc = self.execute(sql, flat)
-            done += rc if isinstance(rc, int) and rc >= 0 else len(part)
-        return done
-
     def map_type(self, kind, length=0):
         if kind == "str":
             n = int(length or 0) or 400
@@ -1166,6 +1158,22 @@ class OracleAdapter(BaseAdapter):
         return {"text": "CLOB", "blob": "BLOB",
                 "int": "NUMBER(19)", "float": "BINARY_DOUBLE", "date": "DATE",
                 "datetime": "DATE"}.get(kind, "VARCHAR2(400 CHAR)")
+
+    def widen_string_column(self, table, column, cur_len, need_len):
+        """Oracle 的 VARCHAR2→CLOB 不能直接 MODIFY：新建 CLOB 列、拷数据、删旧列、改名。"""
+        qt = self.quote_table(table)
+        qc = self.quote(column)
+        if int(need_len) > 1000:
+            tmp = "WIDEN_TMP_" + str(int(time.time() * 1000) % 10 ** 8)
+            qtmp = self.quote(tmp)
+            self.execute(f"ALTER TABLE {qt} ADD ({qtmp} CLOB)")
+            self.execute(f"UPDATE {qt} SET {qtmp} = {qc}")
+            self.execute(f"ALTER TABLE {qt} DROP COLUMN {qc}")
+            self.execute(f"ALTER TABLE {qt} RENAME COLUMN {qtmp} TO {qc}")
+        else:
+            n = min(1000, max(int(cur_len or 0) * 2, int(need_len) * 2, 400))
+            self.execute(f"ALTER TABLE {qt} MODIFY ({qc} VARCHAR2({n} CHAR))")
+        return True
 
     def add_column_sql(self, table, name, kind, length=0):
         # Oracle 追加多列必须带括号，单列也统一用括号形式
@@ -1285,32 +1293,6 @@ class PostgresAdapter(BaseAdapter):
     def placeholder(self, seq):
         return "%s"
 
-    def insert_many(self, table: str, cols, rows, chunk: int = 0):
-        """单条语句多行插入，减少网络往返；含二进制列时自动包 CONVERT(VARBINARY(MAX), %s)。"""
-        if not rows:
-            return 0
-        if not chunk:
-            chunk = max(1, min(len(rows), 1000, 2000 // max(1, len(cols))))
-        qt = self.quote_table(table)
-        qcols = ", ".join(self.quote(c) for c in cols)
-        one = "(" + ", ".join("%s" for _ in cols) + ")"
-        done = 0
-        for i in range(0, len(rows), chunk):
-            part = rows[i:i + chunk]
-            has_bin = any(isinstance(v, (bytes, bytearray, memoryview)) for r in part for v in r)
-            if has_bin:
-                row_tpls = [
-                    "(" + ", ".join("CONVERT(VARBINARY(MAX), %s)" if isinstance(v, (bytes, bytearray, memoryview)) else "%s" for v in r) + ")"
-                    for r in part
-                ]
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(row_tpls)
-            else:
-                sql = f"INSERT INTO {qt} ({qcols}) VALUES " + ", ".join(one for _ in part)
-            flat = [v for row in part for v in row]
-            rc = self.execute(sql, flat)
-            done += rc if isinstance(rc, int) and rc >= 0 else len(part)
-        return done
-
     def map_type(self, kind, length=0):
         if kind == "str":
             n = int(length or 0) or 400
@@ -1318,6 +1300,17 @@ class PostgresAdapter(BaseAdapter):
         return {"text": "TEXT", "blob": "BYTEA",
                 "int": "BIGINT", "float": "DOUBLE PRECISION", "date": "DATE",
                 "datetime": "TIMESTAMP"}.get(kind, "VARCHAR(400)")
+
+    def widen_string_column(self, table, column, cur_len, need_len):
+        if int(need_len) > 2000:
+            typ = "TEXT"
+        else:
+            n = min(4000, max(int(cur_len or 0) * 2, int(need_len) * 2, 800))
+            typ = f"VARCHAR({n})"
+        self.execute(f"ALTER TABLE {self.quote_table(table)} ALTER COLUMN "
+                     f"{self.quote(column)} TYPE {typ}")
+        self.commit()
+        return True
 
     def add_column_sql(self, table, name, kind, length=0):
         return f"ALTER TABLE {self.quote_table(table)} ADD COLUMN {self.quote(name)} {self.map_type(kind, length)}"
